@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Дом против мерзоты</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#10151b;color:#f2f4f7;font:14px system-ui,Arial;overflow:hidden}
+#wrap{display:flex;flex-direction:column;height:100dvh}header{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 10px;background:#1b2631;border-bottom:1px solid #354351;flex-wrap:wrap}
+header b{color:#ffcf5a}#stats{display:flex;gap:12px;flex-wrap:wrap}.pill{background:#263544;padding:5px 9px;border-radius:8px}
+#gamebox{position:relative;flex:1;min-height:0;display:grid;place-items:center;background:#18212a}
+canvas{width:min(100vw,calc((100dvh - 100px)*1.6));height:min(calc(100dvh - 100px),62.5vw);max-width:100%;max-height:100%;background:#28352d;touch-action:none}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.panel{pointer-events:auto;background:#111a22ed;border:1px solid #526373;border-radius:14px;padding:16px;max-width:min(92vw,440px);max-height:85%;overflow:auto;box-shadow:0 12px 40px #0009}
+.panel h2{margin:0 0 8px;color:#ffcf5a}.panel p{line-height:1.4;color:#d4dce3}
+button{border:0;border-radius:9px;background:#d84a42;color:white;padding:10px 13px;font-weight:700;margin:3px;cursor:pointer}button.secondary{background:#34495a}button:disabled{opacity:.4}
+#bottom{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:5px;background:#1b2631}
+#touch{position:absolute;inset:auto 0 8px 0;display:none;justify-content:space-between;padding:0 12px;pointer-events:none}
+.pad{width:112px;height:112px;border-radius:50%;background:#ffffff22;border:2px solid #ffffff55;position:relative;pointer-events:auto;touch-action:none}
+#stick{width:42px;height:42px;border-radius:50%;background:#ffffff88;position:absolute;left:33px;top:33px}
+.actions{display:flex;flex-direction:column;gap:8px;pointer-events:auto}.actions button{width:92px;height:46px;background:#b83b35;opacity:.9}
+#hint{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#101820cc;padding:5px 9px;border-radius:7px;white-space:nowrap;font-size:12px;pointer-events:none}
+@media (pointer:coarse){#touch{display:flex}#bottom{padding-bottom:8px}}
+</style></head>
+<body><div id="wrap">
+<header><b>ДОМ ПРОТИВ МЕРЗОТЫ</b><div id="stats"><span class="pill" id="hp">♥ 100</span><span class="pill" id="ammo">Патроны ∞</span><span class="pill" id="money">₴ 0</span><span class="pill" id="kills">Убийства 0</span><span class="pill" id="gun">Оружие ур.1</span></div></header>
+<div id="gamebox"><canvas id="c" width="960" height="600"></canvas><div id="hint">WASD — движение · мышь — прицел · ЛКМ — огонь · E — магазин/кнопка босса</div><div id="overlay"></div>
+<div id="touch"><div class="pad" id="pad"><div id="stick"></div></div><div class="actions"><button id="fireTouch">ОГОНЬ</button><button id="useTouch">E / БОСС</button></div></div></div>
+<div id="bottom"><button class="secondary" id="shopBtn">Магазин</button><button class="secondary" id="healBtn">Аптечка (35₴)</button><button class="secondary" id="restartBtn">Новая игра</button></div></div>
+<script>
+(()=>{
+const c=document.getElementById('c'),ctx=c.getContext('2d'),W=c.width,H=c.height,overlay=document.getElementById('overlay');
+const $=id=>document.getElementById(id);
+let player, enemies=[], bullets=[], drops=[], particles=[], keys={}, mouse={x:480,y:300,down:false}, joy={x:0,y:0}, firing=false;
+let money=0,kills=0,gun=1,armor=1,gameOver=false,shop=false,boss=null,spawnT=0,last=0,phraseT=0,phrase='',bossReadyMsg='',won={slob:false,brin:false,lyut:false},started=false;
+const weapons=[null,{name:'Пистолет',cost:0,damage:22,rate:330,level:1},{name:'Тяжёлый пистолет',cost:180,damage:36,rate:380,level:2},{name:'Дробовик',cost:520,damage:18,rate:650,pellets:6,level:3},{name:'Автомат',cost:1200,damage:19,rate:105,level:4},{name:'Тактический автомат',cost:2800,damage:27,rate:85,level:5},{name:'Штурмовая машина',cost:6000,damage:35,rate:65,level:6}];
+const armors=[null,{name:'Куртка',cost:0,def:0},{name:'Жилет',cost:250,def:.12},{name:'Броня',cost:900,def:.25},{name:'Тяжёлая броня',cost:2400,def:.4}];
+const bossInfo={
+slob:{name:'Слободянка',hp:400,req:300,gun:2,cost:230,color:'#bd6d9c',speed:0,kind:'slob'},
+brin:{name:'Бринзачка',hp:500,req:400,gun:3,cost:800,color:'#9d7442',speed:2.1,kind:'brin'},
+lyut:{name:'Лютачка',hp:1000,req:8000,gun:4,cost:12000,color:'#5b8c52',speed:0,kind:'lyut'}
+};
+const quotes={slob:['тебе место на трассе, дырявая ты мерзость','что бы тебя псы по кругу пустили','туда эту кучу дерьма','жирная мразь, не даст тебе больше твой муженёк'],brin:['нахуй твои даты','я всегда знал что она фашист','что б ей австрийский художник за щеку дал в аду','твоя мать sluha'],lyut:['да ну нахуй оно сдохло'],normal:['туда бота','на нах','тебе дорога нах']};
+function reset(){player={x:480,y:360,r:13,hp:100,max:100,lastShot:0,inv:0};enemies=[];bullets=[];drops=[];particles=[];money=0;kills=0;gun=1;armor=1;won={slob:false,brin:false,lyut:false};boss=null;gameOver=false;shop=false;started=true;overlay.innerHTML='';for(let i=0;i<8;i++)spawn();updateUI()}
+function updateUI(){$('hp').textContent='♥ '+Math.ceil(player?.hp??100);$('ammo').textContent='Патроны ∞';$('money').textContent='₴ '+money;$('kills').textContent='Убийства '+kills;$('gun').textContent='Оружие ур.'+gun}
+function say(t){phrase=t;phraseT=180}
+function spawn(type){if(type){let info=bossInfo[type];boss={...info,x:480,y:115,r:type==='lyut'?48:type==='brin'?34:30,max:info.hp,active:true,shield:0,charge:0,down:0,army:0,lastAttack:0};say('БОСС: '+info.name+'!');return}
+let pool=['уборщица','уборщица','уборщица','охранник','охранник','Плиторак','Плиторак','Плиторак','Дуб','Мельничук','Гураль','завідуючий'];
+let name=pool[Math.floor(Math.random()*pool.length)],spec={ 'уборщица':[30,1.1,'#8eaa8b'],'охранник':[55,.85,'#627f9e'],'Плиторак':[145,1.55,'#b5b0a4'],'Дуб':[180,.42,'#777b80'],'Мельничук':[210,.48,'#6a9a64'],'Гураль':[100,.7,'#aa8060'],'завідуючий':[120,.62,'#a48b54']}[name];
+enemies.push({name,x:Math.random()<.5?70:890,y:Math.random()*H,hp:spec[0],max:spec[0],speed:spec[1],color:spec[2],r:name==='уборщица'?10:14,shot:0,stun:0,blind:name==='Плиторак'})}
+function rect(x,y,w,h,col){ctx.fillStyle=col;ctx.fillRect(x,y,w,h)}
+function wall(x,y,w,h){rect(x,y,w,h,'#7e8588');rect(x+5,y+5,w-10,h-10,'#454f55')}
+function draw(){ctx.clearRect(0,0,W,H);rect(0,0,W,H,'#26352e');
+ // compact city perimeter and street
+ rect(0,0,W,78,'#444b50');rect(0,522,W,78,'#444b50');rect(0,78,78,444,'#444b50');rect(882,78,78,444,'#444b50');
+ for(let x=100;x<870;x+=90){rect(x,35,38,5,'#a9a18c');rect(x,558,38,5,'#a9a18c')}
+ // house / rooms
+ rect(155,95,650,410,'#c4b99d');rect(165,105,630,390,'#8e9b8a');
+ // interior tiles
+ for(let x=175;x<790;x+=42)for(let y=115;y<490;y+=42){ctx.strokeStyle='#ffffff12';ctx.strokeRect(x,y,42,42)}
+ wall(155,95,650,15);wall(155,490,650,15);wall(155,95,15,410);wall(790,95,15,410);
+ // inner partitions with door gaps
+ wall(420,110,14,130);wall(420,310,14,180);wall(550,300,230,14);wall(550,300,14,90);
+ // red boss button by the entrance
+ ctx.fillStyle='#d72f2f';ctx.beginPath();ctx.arc(480,470,13,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#ffb2a8';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#fff';ctx.font='bold 10px system-ui';ctx.textAlign='center';ctx.fillText('E',480,474);
+ // furniture
+ rect(205,145,120,65,'#654a37');rect(215,155,100,45,'#947052');rect(650,140,95,50,'#384c5a');rect(660,150,75,30,'#7e9ba6');
+ rect(200,390,110,55,'#5c4032');rect(610,390,120,55,'#6b513a');
+ // player
+ ctx.save();ctx.translate(player.x,player.y);let a=Math.atan2(mouse.y-player.y,mouse.x-player.x);ctx.rotate(a);ctx.fillStyle='#e7c56a';ctx.beginPath();ctx.arc(0,0,player.r,0,Math.PI*2);ctx.fill();rect(3,-5,19,10,'#343b44');ctx.restore();
+ // enemies
+ for(let e of enemies){ctx.fillStyle=e.color;ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#171717';ctx.fillRect(e.x-5,e.y-3,3,3);ctx.fillRect(e.x+3,e.y-3,3,3);ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.fillStyle='#fff';ctx.strokeStyle='#111';ctx.lineWidth=3;ctx.strokeText(e.name,e.x,e.y-e.r-9);ctx.fillText(e.name,e.x,e.y-e.r-9);ctx.fillStyle='#301f1f';ctx.fillRect(e.x-17,e.y+e.r+3,34,4);ctx.fillStyle='#77d36c';ctx.fillRect(e.x-17,e.y+e.r+3,34*e.hp/e.max,4)}
+ if(boss){let b=boss;ctx.fillStyle=b.color;ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#201a1a';ctx.beginPath();ctx.arc(b.x-12,b.y-7,5,0,7);ctx.arc(b.x+12,b.y-7,5,0,7);ctx.fill();ctx.textAlign='center';ctx.font='bold 17px system-ui';ctx.fillStyle='#fff';ctx.strokeStyle='#111';ctx.lineWidth=4;ctx.strokeText('БОСС '+b.name,b.x,b.y-b.r-14);ctx.fillText('БОСС '+b.name,b.x,b.y-b.r-14);ctx.fillStyle='#3b1717';ctx.fillRect(260,25,440,13);ctx.fillStyle='#e54d4d';ctx.fillRect(260,25,440*b.hp/b.max,13);ctx.font='12px system-ui';ctx.fillText(Math.ceil(b.hp)+' / '+b.max,480,20)}
+ for(let p of bullets){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill()}
+ for(let d of drops){ctx.fillStyle='#ffcf5a';ctx.fillRect(d.x-5,d.y-5,10,10)}
+ if(phraseT>0){ctx.fillStyle='#fff';ctx.font='bold 18px system-ui';ctx.textAlign='center';ctx.strokeStyle='#000';ctx.lineWidth=4;ctx.strokeText(phrase,480,570);ctx.fillText(phrase,480,570)}
+}
+function shoot(){if(!started||gameOver||shop)return;let now=performance.now(),w=weapons[gun];if(now-player.lastShot<w.rate)return;player.lastShot=now;let a=Math.atan2(mouse.y-player.y,mouse.x-player.x),n=w.pellets||1;for(let i=0;i<n;i++){let ang=a+(n>1?(i-(n-1)/2)*.12:0);bullets.push({x:player.x+Math.cos(ang)*15,y:player.y+Math.sin(ang)*15,vx:Math.cos(ang)*8,vy:Math.sin(ang)*8,damage:w.damage,r:4,color:'#ffe08a',life:75})}}
+function hitPlayer(d){if(player.inv>0)return;player.hp-=d*(1-armors[armor].def);player.inv=35;if(player.hp<=0){gameOver=true;showEnd()}}
+function showEnd(){overlay.innerHTML=`<div class="panel"><h2>Тебя одолела мерзота</h2><p>Убийств: ${kills} · Валюта: ${money}</p><button onclick="location.reload()">Начать заново</button></div>`}
+function openShop(){shop=true;let w=weapons.map((v,i)=>i?`<button ${i<=gun?'disabled':''} onclick="buyGun(${i})">${v.name} · ур.${i} · ${v.cost}₴</button>`:'').join('');let a=armors.map((v,i)=>i?`<button ${i<=armor?'disabled':''} onclick="buyArmor(${i})">${v.name} · ур.${i} · ${v.cost}₴</button>`:'').join('');overlay.innerHTML=`<div class="panel"><h2>Магазин</h2><p>Валюта: <b>${money}₴</b></p><h3>Оружие</h3>${w}<h3>Броня</h3>${a}<p><button class="secondary" onclick="closeShop()">Вернуться в игру</button></p></div>`}
+window.buyGun=i=>{if(money>=weapons[i].cost){money-=weapons[i].cost;gun=i;openShop();updateUI()}};window.buyArmor=i=>{if(money>=armors[i].cost){money-=armors[i].cost;armor=i;openShop();updateUI()}};window.closeShop=()=>{shop=false;overlay.innerHTML='';updateUI()};
+function bossPanel(){let ready=(id)=>id==='slob'?gun>=2&&kills>=300:id==='brin'?won.slob&&gun>=3&&kills>=400:won.slob&&won.brin&&gun>=4&&kills>=8000;let labels=[['slob','Слободянка'],['brin','Бринзачка'],['lyut','Лютачка']];overlay.innerHTML=`<div class="panel"><h2>Красная кнопка — готов к бою с мерзотой</h2><p>Подойди к кнопке у входа и нажми E. Условия открытия боссов:</p>${labels.map(([id,n])=>`<p>${n}: ${won[id]?'✓ пройдена':ready(id)?'✓ требования выполнены':'🔒 '+(id==='slob'?'ур. оружия 2 и 300 убийств':id==='brin'?'Слободянка, оружие ур.3 и 400 убийств':'оба первых босса, оружие ур.4 и 8000 убийств')}</p><button ${!ready(id)||won[id]?'disabled':''} onclick="startBoss('${id}')">Вызвать ${n}</button>`).join('')}<button class="secondary" onclick="closeShop()">Закрыть</button></div>`}
+window.startBoss=id=>{if(boss||won[id])return;shop=false;overlay.innerHTML='';spawn(id)};
+function interact(){if(shop){closeShop();return}if(Math.hypot(player.x-480,player.y-470)<95){bossPanel();return}openShop()}
+function update(dt){if(!started||gameOver||shop)return;let dx=(keys.d||keys.ArrowRight?1:0)-(keys.a||keys.ArrowLeft?1:0)+joy.x,dy=(keys.s||keys.ArrowDown?1:0)-(keys.w||keys.ArrowUp?1:0)+joy.y;let len=Math.hypot(dx,dy)||1;player.x=Math.max(95,Math.min(865,player.x+dx/len*2.8*dt));player.y=Math.max(110,Math.min(485,player.y+dy/len*2.8*dt));if(mouse.down||firing)shoot();if(player.inv>0)player.inv-=dt;if(phraseT>0)phraseT-=dt;
+ spawnT+=dt;if(spawnT>110&&enemies.length<24&&!boss){spawn();spawnT=0}
+ for(let e of enemies){let d=Math.hypot(player.x-e.x,player.y-e.y)||1,ux=(player.x-e.x)/d,uy=(player.y-e.y)/d;if(e.stun>0)e.stun-=dt;else if(e.name==='Дуб'&&d>125){if(d>130){e.x+=ux*e.speed*.45*dt;e.y+=uy*e.speed*.45*dt}if(performance.now()-e.shot>2200){e.shot=performance.now();bullets.push({x:e.x,y:e.y,vx:ux*3.2,vy:uy*3.2,damage:13,r:8,color:'#a7b0b6',life:130,enemy:true})}}else if(e.name==='Плиторак'&&d>25){e.x+=ux*e.speed*dt;e.y+=uy*e.speed*dt;if(d<260&&performance.now()-e.shot>1600){e.shot=performance.now();bullets.push({x:e.x,y:e.y,vx:ux*4,vy:uy*4,damage:13,r:7,color:'#d9b56d',life:90,enemy:true})}}else if(d>e.r+player.r){e.x+=ux*e.speed*dt;e.y+=uy*e.speed*dt}else hitPlayer(e.name==='Мельничук'?19:e.name==='Дуб'?22:8)}
+ if(boss){let b=boss,d=Math.hypot(player.x-b.x,player.y-b.y)||1,ux=(player.x-b.x)/d,uy=(player.y-b.y)/d;if(b.kind==='brin'){if(b.down>0)b.down-=dt;else{b.x+=ux*b.speed*dt;b.y+=uy*b.speed*dt;if(d<55){hitPlayer(20);b.down=540}}if(b.hp<250&&b.army<=0){b.army=900;for(let i=0;i<5;i++)bullets.push({x:80+i*170,y:80,vx:0,vy:3.2,damage:12,r:5,color:'#db8b60',life:160,enemy:true})}if(b.army>0)b.army-=dt}
+ else {if(b.kind==='slob'&&b.hp<=200)b.shield=(b.shield+dt)%3000; if(b.kind==='lyut'&&b.hp<=700)b.shield=(b.shield+dt)%3000;if(b.kind==='lyut'&&b.hp<=700&&b.shield<1200){} }
+ if(d< b.r+player.r+15)hitPlayer(b.kind==='lyut'?26:18);
+ if(performance.now()-b.lastAttack>1700){b.lastAttack=performance.now();let count=b.kind==='lyut'?3:1;for(let i=0;i<count;i++){let aa=Math.atan2(player.y-b.y,player.x-b.x)+(Math.random()-.5)*.25;bullets.push({x:b.x,y:b.y,vx:Math.cos(aa)*3.4,vy:Math.sin(aa)*3.4,damage:b.kind==='lyut'?15:12,r:7,color:b.kind==='slob'?'#d58cb9':'#8fbf68',life:150,enemy:true})}}}
+ for(let p of bullets){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;if(p.enemy){if(Math.hypot(p.x-player.x,p.y-player.y)<player.r+p.r){hitPlayer(p.damage);p.life=0}}else{for(let e of enemies){if(Math.hypot(p.x-e.x,p.y-e.y)<p.r+e.r){e.hp-=p.damage;p.life=0;break}}if(boss&&Math.hypot(p.x-boss.x,p.y-boss.y)<p.r+boss.r){let protected=(boss.kind==='slob'&&boss.hp<=200&&boss.shield<1200)||(boss.kind==='lyut'&&boss.hp<=700&&boss.shield<1200);if(!protected)boss.hp-=p.damage;p.life=0}}}
+ bullets=bullets.filter(p=>p.life>0&&p.x>-20&&p.x<W+20&&p.y>-20&&p.y<H+20);
+ enemies=enemies.filter(e=>{if(e.hp<=0){kills++;money++;if(Math.random()<.08)drops.push({x:e.x,y:e.y});if(Math.random()<.3)say(quotes.normal[Math.floor(Math.random()*3)]);return false}return true});
+ if(boss&&boss.hp<=0){let id=boss.kind;won[id]=true;money+=boss.cost;say(quotes[id][Math.floor(Math.random()*quotes[id].length)]);boss=null;updateUI()}
+ for(let d of drops){if(Math.hypot(player.x-d.x,player.y-d.y)<25){player.hp=Math.min(100,player.hp+12);d.gone=true}}drops=drops.filter(d=>!d.gone);updateUI()}
+function frame(t){let dt=Math.min(2,(t-last)/16.67||1);last=t;update(dt);draw();requestAnimationFrame(frame)}
+document.addEventListener('keydown',e=>{keys[e.key]=true;if(e.key.toLowerCase()==='e')interact();if(e.key==='Escape'&&shop)closeShop()});document.addEventListener('keyup',e=>keys[e.key]=false);
+c.addEventListener('mousemove',e=>{let r=c.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height});c.addEventListener('mousedown',()=>mouse.down=true);window.addEventListener('mouseup',()=>mouse.down=false);c.addEventListener('touchstart',e=>{let t=e.touches[0],r=c.getBoundingClientRect();mouse.x=(t.clientX-r.left)*W/r.width;mouse.y=(t.clientY-r.top)*H/r.height;firing=true},{passive:true});c.addEventListener('touchend',()=>firing=false);
+let pad=$('pad'),stick=$('stick');pad.addEventListener('pointerdown',e=>{pad.setPointerCapture(e.pointerId);moveJoy(e)});pad.addEventListener('pointermove',e=>{if(e.buttons)moveJoy(e)});pad.addEventListener('pointerup',()=>{joy={x:0,y:0};stick.style.left='33px';stick.style.top='33px'});function moveJoy(e){let r=pad.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,l=Math.hypot(x,y)||1;x=x/Math.max(l,38)*38;y=y/Math.max(l,38)*38;joy={x:x/38,y:y/38};stick.style.left=(33+x)+'px';stick.style.top=(33+y)+'px'}
+$('fireTouch').onpointerdown=()=>firing=true;$('fireTouch').onpointerup=()=>firing=false;$('useTouch').onclick=interact;$('shopBtn').onclick=openShop;$('healBtn').onclick=()=>{if(money>=35&&player.hp<100){money-=35;player.hp=Math.min(100,player.hp+45);updateUI()}};$('restartBtn').onclick=()=>{reset()};
+reset(); // initial game
+overlay.innerHTML='<div class="panel"><h2>Дом против мерзоты</h2><p>Отбивайся от зомби в доме, зарабатывай валюту, покупай оружие и броню. У красной кнопки у входа нажми <b>E</b>, чтобы проверить доступных боссов.</p><p>Управление: WASD + мышь + ЛКМ. На телефоне — левый стик и кнопка огня.</p><button onclick="document.getElementById(\\'overlay\\').innerHTML=\\'\\'">В бой</button></div>';
+requestAnimationFrame(frame);
+})();
+</script></body></html>
